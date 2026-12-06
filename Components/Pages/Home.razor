@@ -1,0 +1,153 @@
+@page "/"
+@inject ApiClient Api
+
+<h2>XYZ Events Management</h2>
+
+@if (!string.IsNullOrEmpty(message))
+{
+    <p><b>@message</b></p>
+}
+
+@if (!Api.LoggedIn)
+{
+    <h3>Login / Register</h3>
+    <input @bind="email" @bind:event="oninput" placeholder="email" />
+    <input @bind="password" @bind:event="oninput" type="password" placeholder="password" />
+    <button @onclick="DoLogin">Login</button>
+    <button @onclick="DoRegister">Register</button>
+    <p>Demo logins: admin@x.com / admin123 &nbsp;|&nbsp; org@x.com / org123 &nbsp;|&nbsp; or register as a participant</p>
+}
+else
+{
+    <p>Logged in as @Api.Email (role: @Api.Role) <button @onclick="DoLogout">Logout</button></p>
+
+    @if (Api.Role != "participant")
+    {
+        <h3>Create event</h3>
+        <input @bind="title" @bind:event="oninput" placeholder="title" />
+        <input @bind="date" type="date" />
+        <input @bind="venue" @bind:event="oninput" placeholder="venue" />
+        <input @bind="capacity" type="number" placeholder="capacity" />
+        <button @onclick="CreateEvent">Create &amp; publish</button>
+        <button @onclick="ShowReport">Show report</button>
+
+        @if (report != null)
+        {
+            <h3>Report</h3>
+            <p>Total events: @report.TotalEvents | Confirmed bookings: @report.ConfirmedBookings | Cancelled bookings: @report.CancelledBookings</p>
+            <table border="1" cellpadding="4">
+                <tr><th>Event</th><th>Capacity</th><th>Booked</th><th>Seats left</th></tr>
+                @foreach (var p in report.PerEvent)
+                {
+                    <tr><td>@p.Title</td><td>@p.Capacity</td><td>@p.Booked</td><td>@p.SeatsLeft</td></tr>
+                }
+            </table>
+        }
+    }
+
+    <h3>Events</h3>
+    @if (events.Count == 0)
+    {
+        <p>No events yet.</p>
+    }
+    @foreach (var e in events)
+    {
+        <div>
+            <b>@e.Title</b> | @e.Date | @e.Venue | seats left: @e.SeatsLeft / @e.Capacity
+            @if (Api.Role == "participant")
+            {
+                <button @onclick="() => Book(e.Id)">Book</button>
+            }
+        </div>
+    }
+
+    @if (Api.Role == "participant")
+    {
+        <h3>My bookings</h3>
+        @if (mine.Count == 0)
+        {
+            <p>No bookings yet.</p>
+        }
+        @foreach (var b in mine)
+        {
+            <div>
+                @b.Title - @b.Status
+                @if (b.Status == "confirmed")
+                {
+                    <button @onclick="() => Cancel(b.Id)">Cancel</button>
+                }
+            </div>
+        }
+    }
+}
+
+@code {
+    string email = "", password = "", message = "";
+    string title = "", date = "", venue = "";
+    int capacity = 10;
+    List<EventDto> events = new();
+    List<MyBooking> mine = new();
+    ReportDto? report;
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    async Task Load()
+    {
+        var (ev, _) = await Api.Call<List<EventDto>>(HttpMethod.Get, "api/events");
+        events = ev ?? new();
+        if (Api.Role == "participant")
+        {
+            var (m, _) = await Api.Call<List<MyBooking>>(HttpMethod.Get, "api/bookings/me");
+            mine = m ?? new();
+        }
+    }
+
+    async Task DoLogin()
+    {
+        var err = await Api.Login(email, password);
+        message = err ?? "";
+        if (err == null) { password = ""; await Load(); }
+    }
+
+    async Task DoRegister()
+    {
+        var err = await Api.Register(email, password);
+        message = err ?? "Registered successfully. Now click Login.";
+    }
+
+    void DoLogout()
+    {
+        Api.Logout();
+        events = new(); mine = new(); report = null; message = "";
+    }
+
+    async Task CreateEvent()
+    {
+        var (e, err) = await Api.Call<EventDto>(HttpMethod.Post, "api/events", new EventReq(title, date, venue, capacity));
+        if (err != null) { message = err; return; }
+        await Api.Call<object>(HttpMethod.Patch, $"api/events/{e!.Id}/publish");
+        message = "Event created and published.";
+        title = venue = date = "";
+        await Load();
+    }
+
+    async Task ShowReport()
+    {
+        var (r, err) = await Api.Call<ReportDto>(HttpMethod.Get, "api/report");
+        if (err != null) message = err; else report = r;
+    }
+
+    async Task Book(int id)
+    {
+        var (_, err) = await Api.Call<object>(HttpMethod.Post, $"api/events/{id}/book");
+        message = err ?? "Booked successfully.";
+        await Load();
+    }
+
+    async Task Cancel(int id)
+    {
+        var (_, err) = await Api.Call<object>(HttpMethod.Post, $"api/bookings/{id}/cancel");
+        message = err ?? "Booking cancelled.";
+        await Load();
+    }
+}
